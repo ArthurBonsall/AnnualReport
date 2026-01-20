@@ -1,0 +1,515 @@
+---
+output: 
+  officedown::rdocx_document:
+    number_sections: yes
+    reference_docx: Annual_Report_Format.docx
+---
+
+<!-- Text between arrows will not be rendered in the final document. -->
+
+<!-- This R Markdown file is used to create an Annual Report for the Lake Erie Management Unit (LEMU) using information from the Project Tracker application of the Great Lakes Information System (GLIS). This file should be contained within an R Studio Project file which contains all of the necessary folders and functions. -->
+
+<!-- The following packages are required to run this code: -->
+
+```{r Load Packages, include=FALSE}
+#This block of code contains all required packages
+
+#R Version 4.4.0
+
+#Load required packages
+library(dplyr)      #Data manipulation
+library(tidyr)      #Data manipulation
+library(glfishr)    #Importing data from GLIS
+library(knitr)      #Document creation
+library(sf)         #Making maps
+library(ggplot2)    #Making plots
+library(officer)    #Functions to format MS Word docs
+library(officedown) #Functions to format MS Word docs
+library(flextable)  #Functions to format MS Word tables
+```
+
+<!-- It is strongly recommended to store your GLIS sign-in credentials in order for this code to run smoothly. I don't know if the manual sign-in will break the loop function for importing projects, so it is better to be safe than sorry.
+
+There is a file on the GLIS SharePoint Hub called "Storing GLIS Sign-in Information" that can help walk you through the steps. The link to the training page of the SharePoint is:
+
+https://ontariogov.sharepoint.com/sites/MNRF-FWSB/GLIS-Hub/SitePages/GLIS-Training.aspx -->
+
+<!-- The following section of code contains global options used to run the code. A FEW SECTIONS REQUIRE MANUAL REVIEW. This is particularly important for the 'YEAR' variable as it is used to specify what year to pull the Project Tracker entries from. -->
+
+```{r Global Options, include=FALSE}
+#This block of code contains global options for the document
+
+#---------------------------------------------------
+
+#This section requires MANUAL review.
+#Confirm that the specified values are correct! 
+
+#Specify the LAKE and YEAR [Note: St. Clair automatically included with Lake Erie]
+YEAR <- 2023
+LAKE <- "Erie"
+
+#---
+  
+#Checks that YEAR is in the correct format
+  if(!is.numeric(YEAR)){
+    stop(paste("The YEAR is not stored as a number and must be reformatted."))}
+  if(length(YEAR) > 1){
+    stop(paste("Multiple years have been specified. This code only supports a single year."))}
+
+#Checks that the LAKE and YEAR combination has data in GLIS
+YEAR_CHECK <- get_pt_abstracts(list(lake = toupper(substr(LAKE,1,2)), year = YEAR))
+if(length(YEAR_CHECK) == "0"){
+  stop(paste("There are no Project Tracker entries for the YEAR and LAKE combination."))}
+rm(YEAR_CHECK)
+
+#---
+
+#This section contains publication information
+FAO = "LEMU"
+FisheriesOffice = "Lake Erie Management Unit"
+PHONE = "Tel: 519-825-4684 Fax: 519-825-3163"
+REPORT =   "XX-XXX-XXX-XX"
+ISSN_PRINT = "XXXX-XXXX"
+ISBN_PRINT = "XXX-X-XXXX-XXXX-X"
+ISSN_ONLINE = "XXXX-XXXX"
+ISBN_ONLINE = "XXX-X-XXXX-XXXX-X"
+ADDRESS = "Ministry of Natural Resources\\\\
+Lake Erie Management Unit\\\\
+320 Milo Road, \\\\
+Wheatley, ON \\\\
+N0P 2P0 \\\\"
+YEAR_PUB <- YEAR+1
+
+
+#---------------------------------------------------
+
+#This section sets the working directory and specifies the image file path
+ #It also imports some helper functions made by Adam C.
+
+#Set a working directory
+WORKING_DIR <- getwd()
+
+#Specify the file path to pull images from
+FIGURE_DIR <- file.path(WORKING_DIR, "figures")
+
+#Load helper functions:
+source("make_maps.r")
+source("utils.r")
+
+#---------------------------------------------------
+
+#This section contains code related to shapefile and map settings
+
+#The shapefiles needed for the maps are stored here:
+GIS_DIR <- file.path(WORKING_DIR, "shapefiles")
+
+#The shapefile names are stored as:
+SHORELINE_SHP = paste0(toupper(substr(LAKE,1,2)), "_shoreline.shp")
+BOUNDBOX_SHP = paste0(toupper(substr(LAKE,1,2)), "_boundingbox.shp")
+
+#Import the shapefiles for Lake Erie
+ER_shapefile <- st_read(dsn = paste0(GIS_DIR, "/", SHORELINE_SHP))
+ER_boundingbox <- st_read(dsn = paste0(GIS_DIR, "/", BOUNDBOX_SHP))
+
+#Set the coordinate reference system (CRS) for the map
+ #We'll need it to make sure that all of our data share the same CRS
+my_crs <- st_crs(ER_shapefile)
+```
+
+<!-- The following section of code will pull Project Tracker entries based on the LAKE and YEAR specified in the previous section. The 'if' statement is used to pull Lake St. Clair programs if Lake Erie (ER) is specified as the LAKE. -->
+
+```{r Data Import, include=FALSE}
+#Get the data from Project Tracker's API
+if(toupper(substr(LAKE,1,2)) == "ER"){
+projects <- get_pt_abstracts(list(lake = c("ER", "SC"), year = YEAR))}else{
+projects <- get_pt_abstracts(list(lake = toupper(substr(LAKE,1,2)), year = YEAR))
+}
+
+#Fetch all images associated with each project
+images <-  fetch_images(projects, FIGURE_DIR, fetch = TRUE)
+
+#Fetch the coordinates associated with each project 
+pts <- get_pt_points(list(prj_cd = c(projects$PRJ_CD)))
+```
+
+<!-- Use this section to filter out any projects that you do not want shown in the Annual Report. -->
+<!-- The current version is very basic, but could be extended to filter out specific projects automatically each year. -->
+
+```{r OPTIONAL Filter Projects, include=FALSE}
+#These projects will be filtered out of the final results:
+projects <- projects %>%
+  filter(!(PRJ_CD == paste0("LEA_IA", substr(YEAR,3,4),"EBX")))
+```
+
+<!-- Title Page -->
+<!-- Note: To have a line break without using ENTER, leave two trailing spaces. -->
+<!-- The 'custom-style' sections refer to MS Word font styles in the 'Annual_Report_Format" document. -->
+
+::: {custom-style="Title"}
+`r YEAR` Annual Report
+:::
+
+::: {custom-style="Title2"}
+Ontario Ministry of Natural Resources  
+Lake Erie Management Unit
+:::
+
+<!-- Cover Photo -->
+<!-- All photos should be stored in the 'images -> cover_photos' folder. -->
+<!-- Add a second line if you want an additional photo. -->
+
+```{r Cover Photo, include=FALSE}
+#Photo 1
+COVER_PHOTO_1 <- paste0(WORKING_DIR, "/images/cover_photos/", "Example_Cover_Photo.jpg")
+```
+
+![](`r COVER_PHOTO_1`)
+
+\newpage <!-- Creates a page break. -->
+
+<!-- Mission Statement -->
+
+The Lake Erie Management Unit of the Ontario Ministry of Natural Resources and Forestry is responsible for managing the fishery resources of the Ontario waters of Lake Erie as well as the upper Niagara River, the Detroit River, Lake St. Clair, and the St. Clair River.
+
+Ontario has been responsible for managing the fishery resources of these waters since 1898. In 1992, the Lake Erie Management Unit was created to improve Ontario’s ability to manage these important resources. The Unit is based in Port Dover, Wheatley and London.
+
+**VISION:** The Lake Erie Management Unit will contribute to the environmental, social, and economic well-being of the people of Ontario through the sustainable development of fishery resources within the Lake Erie basin.
+
+**MISSION:** To ensure the long-term health of the Lake Erie ecosystem and to promote the sustainable harvest and development of its fishery resource through sound science, assessment, regulation, and advocacy.
+
+**GOAL:** To foster and encourage the understanding of all users and partners on the complexity of managing the fishery resource of Lake Erie, to minimize conflict, and to endorse sound fishery management practices.
+
+Under the Joint Strategic Plan for Management of Great Lakes Fisheries, the fisheries resources of Lake Erie and Lake St Clair are managed cooperatively by Ontario and the four U.S. states – New York, Pennsylvania, Ohio and Michigan.
+
+<!-- Adjust cover photo description as needed. -->
+<!-- To adjust the spacing in the final report, change the spacing of the 'CoverPhotoSpacer' style in the 'Annual_Report_Format" document. -->
+
+::: {custom-style="CoverPhotoSpacer"}
+**Cover Photo:**
+:::
+An image of a sunset seen though the side door of the Erie Explorer. [Example Photo]  
+*This is an example image and can be replaced easily.* 
+
+\newpage
+
+<!-- Publication Information -->
+
+::: {custom-style="Title"}
+`r YEAR` Annual Report
+:::
+
+::: {custom-style="Title2"}
+Ontario Ministry of Natural Resources  
+Lake Erie Management Unit
+:::
+
+::: {custom-style="PubSpacer"}
+© Queen’s Printer for Ontario, `r YEAR_PUB`
+:::
+
+ISSN `r ISSN_PRINT` (Print)  
+ISBN `r ISBN_PRINT` (Print, `r YEAR_PUB` ed.)
+
+ISSN `r ISSN_ONLINE` (Online)  
+ISBN `r ISBN_ONLINE` (PDF, `r YEAR_PUB` ed.)
+\newpage
+
+<!-- Citation -->
+<!-- The value '&nbsp;' is a non-breaking space. -->
+
+&nbsp;
+
+::: {custom-style="CitationSpacer"}
+Citation:
+:::
+
+Ontario Ministry of Natural Resources and Forestry (OMNRF). `r YEAR_PUB`. `r YEAR` Annual Report, Ontario Ministry of Natural Resources and Forestry, Lake Erie Management Unit, ISSN `r ISSN_PRINT` (Print), ISBN `r ISBN_PRINT` (Print, `r YEAR_PUB` ed.), ISSN `r ISSN_ONLINE` (Online), ISBN `r ISBN_ONLINE` (PDF, `r YEAR_PUB` ed.). xx pp.
+\newpage
+
+<!-- Adds a new section break, which will make it easier to add page numbers afterward.  -->
+
+```{r Section Block 1, echo=FALSE, results='asis'}
+block_section(prop_section(type = "nextPage"))
+```
+
+<!-- Table of Contents -->
+
+# Table of Contents
+
+```{r Table of Contents, echo=FALSE, results='asis'}
+block_toc()
+```
+
+\newpage
+
+<!-- Adds a new section break, which will make it easier to add page numbers afterward.  -->
+
+```{r Section Block 2, echo=FALSE, results='asis'}
+block_section(prop_section(type = "nextPage"))
+```
+
+<!-- The '&nbsp;' sections of code are used to add non-breaking spaces. -->
+<!-- Foreward -->
+
+# 1. &nbsp;&nbsp;&nbsp;&nbsp; FOREWARD
+
+The mission of the Lake Erie Management Unit (LEMU) is to provide leadership and direction on sustainable resource management for Lake Erie by maintaining and, where possible, enhancing the social, economic, cultural and environmental benefits of the lake’s rich aquatic resources. The LEMU works to achieve this through annual fisheries assessment programs, a weight inspection program, and fisheries management activities on the Canadian waters of Lake Erie, Lake St. Clair and connecting waters.
+
+The LEMU consults regularly with resource management partners, namely Ontario sport and commercial fish interests on Lake Erie and Lake St. Clair. The principal venue for this consultation process is the Fisheries Management Zone 19 Council. Within this group, representatives from the sport and commercial bait and food fisheries discuss emergent and long-term fisheries issues, with the Lake Erie Manager acting as chair and facilitator. In addition, the Lake Erie Management Unit participates in the Lake Erie Percid Management Advisory Group, which was established to help guide future Walleye and Yellow Perch management in Lake Erie. This group is facilitated by staff from the Quantitative Fisheries Centre of Michigan State University and consists of Lake Erie Committee members, agency staff, and stakeholders from all jurisdictions bordering Lake Erie.
+
+In addition, the LEMU leads and supports, through collaboration with Regional Operating Division, Provincial Services Division (Science and Research Branch) and Policy Division (Natural Resources Conservation Policy Branch, and Species Conservation Policy Branch), numerous projects under the Canada Ontario Agreement on Great Lakes Water Quality and Ecosystem Health. These projects address native species restoration, state of resource science, invasive species surveillance and response, as well as ecosystem restoration.
+
+The Province of Ontario and four U.S. States share responsibility for managing the fishery resource in Lake Erie; international cooperation is essential to the sustainable management of Lake Erie’s fisheries. The Lake Erie Committee (LEC), formed under the auspices of the Great Lakes Fishery Commission, is comprised of representatives from state and provincial fisheries management agencies. This committee works to set harvest levels for the lake.
+
+The purpose of this report is to summarize and present Ontario’s fisheries program and ecosystem data for Lake Erie and Lake St. Clair. This data is incorporated with similar information from the U.S. jurisdictions and analyses are performed by various task groups to determine population status, and recommended harvest levels that are consistent with LEC objectives.
+
+The LEMU team is pleased to present this report to our stakeholders and colleagues and welcomes any questions or comments you may have on its content.
+
+\newpage
+
+<!-- Executive Summary -->
+
+# 2. &nbsp;&nbsp;&nbsp;&nbsp; EXECUTIVE SUMMARY STATUS OF MAJOR STOCKS
+
+Input Executive Summary here.
+
+\newpage
+
+<!-- Commercial Fishery -->
+
+# 3. &nbsp;&nbsp;&nbsp;&nbsp; COMMERCIAL FISHERY
+
+<!-- The following code will loop through all projects specified under "Commercial Catch Sampling" or "Commercial Harvest Reporting" within Project Tracker. It will pull in the Project Name, Project Leader, Start Date, and End Date. The section headers are dynamically labelled based on the order of the data in the dataset. Adjusting the order would require additional code to order the projects. -->
+
+<!-- The Commercial Fishery information will always be 'Section 3' using this design. This was chosen to keep the formatting somewhat consistent from year to year. -->
+
+```{r Commercial Fishery Programs, echo=FALSE, results='asis'}
+
+#Filter out all "Commercial" projects 
+COMMERCIAL_3 <- projects %>%
+  filter(PROJECT_TYPE %in% c("Commercial Catch Sampling",
+                             "Commercial Harvest Reporting"))%>%
+  arrange(PRJ_NM)
+
+#An 'if' statement to handle cases were no commercial programs exist
+if(dim(COMMERCIAL_3)[1] == 0){print0("There were no Commercial Catch Sampling projects in ", YEAR)
+  
+}else{
+  
+#Loop function to call program data
+  #The 'cat("  \n\n")' sections are used to break up text
+for (i in 1:nrow(COMMERCIAL_3)) {
+
+  cat(paste0("## ", "3.", i, " ", COMMERCIAL_3$PRJ_NM[i])) #Adds section number + Project Name
+  cat("  \n\n")
+  cat(paste0("**Project Leader: **\n", COMMERCIAL_3$PROJECT_LEADER[i])) #Add Project Leader
+  cat("  \n\n")
+  cat(paste0("**Start Date: **",COMMERCIAL_3$PRJ_DATE0[i])) #Add Start Date
+  cat("  \n\n")
+  cat(paste0("**End Date: **", COMMERCIAL_3$PRJ_DATE1[i])) #Add End Date
+  cat("  \n\n")
+  cat(COMMERCIAL_3$ABSTRACT[i]) #Add Project Abstract
+  cat("  \n\n")
+  cat("\n\n\\pagebreak\n")
+  
+#---------------------------------------------------
+#This section will add in any images from Project Tracker if they exist
+
+#Get image names for each project called by the loop
+my_images <- images %>%
+  filter(prj_cd == COMMERCIAL_3$PRJ_CD[i])
+
+#Add the images along with the caption provided in Project Tracker
+if (nrow(my_images)>0) {
+  for (j in 1:nrow(my_images)) {
+    fname <- my_images$image_path[j]
+    caption <- paste0("**Figure 3.", i, ".", j, " **", my_images$caption[j])
+    cat(paste0("![", caption, "](", fname,")"))
+    cat("\n\n\\pagebreak\n")
+}}}}
+
+```
+
+<!-- The formatting for the following sections will be DYNAMIC. This is to account for years where some project types were not run (i.e., Creel Surveys). To do this, I created the functions 'project_section' and 'return_project_selection. They work as follows:
+
+The 'project_selection' function will return all of the projects based on a specific section type. It works similarly to the code used in the prior section, but numbering has been automated.
+
+The 'report_project_selection' function is used to specify the project types associated with each section. If a given section does not have any associated projects, the section will be skipped. Any project type that does not fall under a specified section will be placed in 'Other Projects'. This function will then pass off the list of sections to the 'project_selection' function.
+-->
+
+```{r project_section Function, echo=FALSE}
+project_section <- function(data, SECTION, NUM){
+
+#Adds a section name based on the supplied section
+if(SECTION == "RECREATIONAL"){SECTION_NAME = "RECREATIONAL FISHERY PROJECTS"}
+if(SECTION == "ASSESSMENT"){SECTION_NAME = "FISHERIES ASSESSMENT PROJECTS"}
+if(SECTION == "MANAGEMENT"){SECTION_NAME = "FISHERIES MANAGEMENT PROJECTS"}
+if(SECTION == "MOVEMENT"){SECTION_NAME = "ACOUSTIC TELEMETRY / TAGGING PROJECTS"}
+if(SECTION == "OTHER"){SECTION_NAME = "OTHER PROJECTS"}
+
+#Adds the section name to the document
+cat(paste0("# ", NUM, ". &nbsp;&nbsp;&nbsp;&nbsp; ", SECTION_NAME))
+cat("  \n\n")
+
+#This loop function will run for each project in the 'data' table
+for (i in 1:nrow(data)) {
+
+#Adds the project title
+cat(paste0("## ", NUM, ".", i, " ", data$PRJ_NM[i])) #Adds section number + Project Name
+cat("  \n\n")
+
+#---------------------------------------------------
+#This section will create a map for each program and save it as a PNG image 
+
+#Filter out map points for the project called by the loop
+pts_map <- pts %>%
+  filter(PRJ_CD == data$PRJ_CD[i])
+
+#Create the map
+MAP <- ggplot()+
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.border = element_blank(),
+        panel.background = element_blank(),
+        axis.title.x=element_blank(),
+        axis.text.x=element_blank(),
+        axis.ticks.x=element_blank(),
+        axis.title.y=element_blank(),
+        axis.text.y=element_blank(),
+        axis.ticks.y=element_blank())+
+  geom_sf(data = ER_boundingbox, fill = NA)+
+  geom_sf(data = ER_shapefile, fill = "lightblue")+
+  geom_point(data = pts_map, aes(x = DD_LON, y = DD_LAT), size = 1.5)+
+  scale_x_continuous(limits = c(-83.48, -78.83), expand=c(0,0))+
+  scale_y_continuous(limits = c(41.35, 43.10), expand=c(0,0))
+
+#Call the map then save as a PNG file
+MAP
+ggsave(file = file.path(WORKING_DIR, "images", paste0(data$PRJ_CD[i], ".png")),
+       width = 5, height = 2.5, dpi = 300)
+  
+#---------------------------------------------------
+#This section will add Project Leader, Start Date, and End Date
+ #It will also add in the map image created previously
+
+  cat(paste0("<!---BLOCK_MULTICOL_START--->",
+             "  \n\n ", "**Project Leader:** ", " \n ", data$PROJECT_LEADER[i],
+             "  \n\n ", "**Start Date:** ", data$PRJ_DATE0[i],
+             "  \n\n ", "**End Date:** ", data$PRJ_DATE1[i],
+             "  \n\n ", "![](", WORKING_DIR, "/images/", data$PRJ_CD[i], ".png){height=175px width=350px}",
+             "  \n\n ", "<!---BLOCK_MULTICOL_STOP{widths: [2.5,2.5], space: 0.2}--->"))
+  
+#---------------------------------------------------
+
+  cat("  \n\n")
+  cat(data$ABSTRACT[i])  #Add Project Abstract
+  cat("  \n\n")
+  cat("\n\n\\pagebreak\n")
+  
+#---------------------------------------------------
+#This section will add in any images from Project Tracker if they exist
+
+#Filter out images for the project called by the loop
+my_images <- images %>%
+  filter(prj_cd == data$PRJ_CD[i])
+
+#Add the images along with the caption provided in Project Tracker
+if (nrow(my_images)>0) {
+  for (j in 1:nrow(my_images)) {
+    fname <- my_images$image_path[j]
+    caption <- paste0("**Figure ", NUM, ".", i, ".", j, " **", my_images$caption[j])
+    cat(paste0("![", caption, "](", fname,")"))
+    cat("\n\n\\pagebreak\n")
+}}}}
+```
+
+\newpage
+
+```{r return_project_section Function, echo=FALSE}
+return_project_section <- function(PROJECT_LIST = projects) {
+  
+  if(exists("projects") == FALSE){
+    stop("The list of projects has not been stored. Is there an issue with the above code?")}
+
+#-----------------------------------
+
+#Identify the project types for each section
+  
+  COMMERCIAL <- c("Commercial Catch Sampling",
+                  "Commercial Harvest Reporting")
+  
+  RECREATIONAL <- c("Recreational Fishery Monitoring")
+  
+  ASSESSMENT <- c("Fish Community Monitoring")
+  
+  MANAGEMENT <- c("Tissue Collections and Analysis",
+                  "Contaminants",
+                  "Genetics",
+                  "Lamprey Wounding",
+                  "Foodweb and Ecological Interaction",
+                  "Fish Stocking",
+                  "Species Targeted")
+  
+  MOVEMENT <- c("Fish Distribution and Movement")
+  
+#Any projects that do not fall under the above will be put in the "Other" section
+  
+SECTIONS <- c("RECREATIONAL", "ASSESSMENT", "MANAGEMENT", "MOVEMENT", "OTHER")
+
+#--------------------------------------
+
+SECTION_NUM <- 3
+
+for(s in SECTIONS){
+  
+  #Identify the project types for each section
+   if(s == "COMMERCIAL"){SECTION_PRJS <- c("Commercial Catch Sampling",
+                                           "Commercial Harvest Reporting")}
+  
+   if(s == "RECREATIONAL"){SECTION_PRJS <- c("Recreational Fishery Monitoring")}
+  
+   if(s == "ASSESSMENT"){SECTION_PRJS <- c("Fish Community Monitoring")}
+  
+   if(s == "MANAGEMENT"){SECTION_PRJS <- c("Tissue Collections and Analysis",
+                                           "Contaminants",
+                                           "Genetics",
+                                           "Lamprey Wounding",
+                                           "Foodweb and Ecological Interaction",
+                                           "Fish Stocking",
+                                           "Species Targeted")}
+  
+  if(s == "MOVEMENT"){SECTION_PRJS <- c("Fish Distribution and Movement")}
+  
+  if(s == "OTHER"){SECTION_PRJS <- c("Commercial Catch Sampling",
+                                     "Commercial Harvest Reporting",
+                                     "Recreational Fishery Monitoring",
+                                     "Fish Community Monitoring",
+                                     "Tissue Collections and Analysis",
+                                     "Contaminants",
+                                     "Genetics",
+                                     "Lamprey Wounding",
+                                     "Foodweb and Ecological Interaction",
+                                     "Fish Stocking",
+                                     "Species Targeted",
+                                     "Fish Distribution and Movement")}
+  
+  if(s != "OTHER"){
+  SECTION_DATASET <- projects %>%
+  filter(PROJECT_TYPE %in% SECTION_PRJS)%>%
+  arrange(PRJ_NM)} else{
+  SECTION_DATASET <- projects %>%
+  filter(!(PROJECT_TYPE %in% SECTION_PRJS))%>%
+  arrange(PRJ_NM)
+  }
+  
+  if(dim(SECTION_DATASET)[1] != "0"){
+  SECTION_NUM = SECTION_NUM+1
+  project_section(SECTION_DATASET, SECTION = s, NUM = SECTION_NUM)
+  }}
+}
+```
+
+
+```{r Returns all Projects, echo=FALSE, results='asis'}
+return_project_section()
+```
